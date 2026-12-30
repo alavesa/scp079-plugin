@@ -5,6 +5,7 @@ api-version: '26.3'
 description: SCP-079, a placeable AI supercomputer that talks to players through Google Gemini
 author: Piia Alavesa
 load: POSTWORLD
+softdepend: [PackCombiner]
 
 # The /scp079 command (alias /079) is registered in code through Paper's Brigadier API (see Scp079Command).
 

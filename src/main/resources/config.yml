@@ -218,6 +218,14 @@ resourcepack:
     min: 97
     max: 97
   description: "SCP-079"
+  # PackCombiner (optional plugin) merges every plugin's resource pack into ONE pack and delivers it on the Minecraft
+  # port. While it is installed AND delivering, this plugin gives it plugins/SCP079/SCP079-pack.zip, skips its own pack
+  # push and keeps its own extra HTTP port closed (same-port hosting stays as a fallback). Evaluated at every send, so
+  # when PackCombiner fails to build this plugin delivers the pack itself again. enabled: false = never hand over.
+  packcombiner:
+    enabled: true
+    # Merge order in the combined pack: lower is applied first, higher wins a file that cannot be merged
+    priority: 300
 
 # What other plugins can teach SCP-079 (ScpAccess: doors, keycard readers, player sensors). Notes such as
 # "a sensor saw someone" stay in its memory for this many minutes.

@@ -56,7 +56,14 @@ public final class CaptionService {
         final Deque<Pronouncer.Step> voice = new ArrayDeque<>();
         int voiceWait;
         float wordPitch = 1f;
+        /** Times the bar had to be put back on the player's screen (something else removed it). */
+        int reasserted;
+        /** Ticks since the last check that the bar is still on the player's screen. */
+        int sinceCheck;
     }
+
+    /** How often (ticks) a live caption is checked to still be on the player's screen. */
+    private static final int REASSERT_TICKS = 10;
 
     /** A player this much further away than the talk radius stops seeing (and hearing) the caption. */
     private static final double RANGE_MARGIN = 1.0;
@@ -137,6 +144,43 @@ public final class CaptionService {
         }
     }
 
+    /**
+     * A caption lives in the boss bar the client was told about once. Another plugin that clears the player's boss bars
+     * (or a dimension change / respawn on some forks) would silently end it while the text is still being typed, so the
+     * bar is put back whenever it is missing from the player's active bars.
+     */
+    private void keepOnScreen(Player player, State state) {
+        if (state.bar == null || ++state.sinceCheck < REASSERT_TICKS) return;
+        state.sinceCheck = 0;
+        for (BossBar active : player.activeBossBars()) if (active == state.bar) return;
+        player.showBossBar(state.bar);
+        state.reasserted++;
+    }
+
+    /** Is a caption (or the thinking dots) being shown to this player right now? */
+    public boolean active(Player player) { return states.containsKey(player.getUniqueId()); }
+
+    /** For /scp079 testcaption and status: what this player's caption is doing, in one line. */
+    public String describe(Player player) {
+        State state = states.get(player.getUniqueId());
+        if (state == null) return "idle (no caption)";
+        boolean shown = false;
+        if (state.bar != null) for (BossBar active : player.activeBossBars()) if (active == state.bar) { shown = true; break; }
+        String phase = state.thinking ? "thinking dots" : state.revealed < state.length
+            ? "typing " + (int) state.revealed + "/" + state.length : "holding (" + Math.max(0, state.holdLeft) + " ticks left)";
+        return phase + ", bar on screen: " + shown + ", re-shown " + state.reasserted + "x";
+    }
+
+    /** Roughly how many ticks a caption of this text stays up: typing plus the hold. */
+    public int estimateTicks(String text) {
+        List<String> lines = CaptionText.wrap(text);
+        int length = 0, visible = 0;
+        for (String line : lines) length += line.length();
+        for (int i = Math.max(0, lines.size() - CaptionText.MAX_LINES); i < lines.size(); i++) visible += lines.get(i).length();
+        Settings.Captions cfg = plugin.settings().captions();
+        return (int) Math.ceil(length / Math.max(0.05, cfg.charsPerTick())) + (int) Math.min(cfg.holdMaxTicks(), cfg.holdBaseTicks() + visible * cfg.holdTicksPerChar());
+    }
+
     private void ensureTask() {
         if (task == null) task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 1L, 1L);
     }
@@ -196,6 +240,7 @@ public final class CaptionService {
                 it.remove();
                 continue;
             }
+            keepOnScreen(player, state);
             speakStep(player, state);
             if (state.revealed < state.length) {
                 state.revealed = Math.min(state.length, state.revealed + speed);

@@ -138,6 +138,7 @@ public final class Scp079Plugin extends JavaPlugin {
     @Override
     public void onDisable() {
         getServer().getServicesManager().unregisterAll(this);
+        fi.alavesa.scp079.pack.PackCombinerHook.unregister(getName());
         stopTasks();
         if (captions != null) captions.clearAll();
         if (delivery != null) delivery.stop();

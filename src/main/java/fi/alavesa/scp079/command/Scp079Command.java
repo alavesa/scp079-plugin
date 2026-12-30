@@ -19,6 +19,8 @@ import fi.alavesa.scp079.unit.Unit;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
@@ -27,6 +29,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -56,6 +59,9 @@ public final class Scp079Command {
             .then(Commands.literal("removekey").executes(this::removeKey))
             .then(Commands.literal("test").executes(this::test))
             .then(Commands.literal("status").executes(this::status))
+            .then(Commands.literal("testcaption").executes(c -> testCaption(c, null))
+                .then(Commands.argument("player", StringArgumentType.word()).suggests(this::suggestPlayers)
+                    .executes(c -> testCaption(c, StringArgumentType.getString(c, "player")))))
             .then(Commands.literal("give").executes(this::give))
             .then(Commands.literal("spawn").executes(this::spawn))
             .then(Commands.literal("remove")
@@ -215,6 +221,9 @@ public final class Scp079Command {
             msg().send(sender, "status.pack-delivery", Messages.text("delivery", plugin.delivery().delivery().name().toLowerCase(Locale.ROOT).replace('_', '-')),
                 Messages.text("loaded", plugin.delivery().loadedCount()), Messages.text("online", Bukkit.getOnlinePlayers().size()));
             msg().send(sender, settings.captions().enabled() && state.captionShader() ? "status.captions-on" : "status.captions-off", Messages.text("shader", state.shader()));
+            sender.sendMessage(Component.text("Captions: " + (plugin.delivery().captionsReady() && settings.captions().enabled() ? "sent to everyone near a unit" : "OFF (" + (settings.captions().enabled() ? "no caption shader in the pack: " + state.shader() : "captions.enabled is false") + ")")
+                + ", in chat: " + settings.captions().inChat() + ", PackCombiner delivers: " + plugin.delivery().combinerHandles(), NamedTextColor.GRAY));
+            sender.sendMessage(Component.text("Test them with /scp079 testcaption [player].", NamedTextColor.GRAY));
         }
         if (active != null) {
             msg().send(sender, "status.bbmodel", Messages.text("file", active.fileName()), Messages.text("cubes", active.plan().sourceCubes()),
@@ -222,6 +231,44 @@ public final class Scp079Command {
         } else {
             msg().send(sender, "status.bbmodel-missing");
         }
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * /scp079 testcaption [player]: puts a caption on that player's screen right now (no unit, no Gemini) and prints what the
+     * renderer and the pack look like from this side, so a missing caption can be told apart: nothing sent (captions off, no
+     * shader in the pack), sent but not drawn (pack not loaded / a pack above ours without our shader hooks), or fine.
+     */
+    private int testCaption(CommandContext<CommandSourceStack> context, String name) {
+        CommandSender sender = context.getSource().getSender();
+        Player target = name == null ? player(context) : Bukkit.getPlayerExact(name);
+        if (target == null) {
+            sender.sendMessage(Component.text(name == null ? "Name a player: /scp079 testcaption <player>" : "No player named " + name + " is online.", NamedTextColor.RED));
+            return 0;
+        }
+        Settings settings = plugin.settings();
+        String text = "SCP-079 CAPTION TEST. IF YOU CAN READ THIS ABOVE YOUR HOTBAR, CAPTIONS WORK.";
+        var at = target.getLocation();
+        plugin.captions().say(target, text, null, at.getX(), at.getY(), at.getZ());
+        var pack = plugin.delivery();
+        Scp079Plugin.ModelState state = plugin.modelState();
+        boolean ready = settings.captions().enabled() && pack.captionsReady();
+        int bars = 0;
+        for (var ignored : target.activeBossBars()) bars++;
+        List<String> lines = new ArrayList<>();
+        lines.add("Caption test sent to " + target.getName() + ".");
+        lines.add("channel: boss bar (BLUE, name = the caption; the pack's core/text shader moves it above the hotbar)");
+        lines.add("font: " + fi.alavesa.scp079.caption.CaptionText.FONT.asString() + ", text: \"" + text + "\" (" + text.length() + " chars)");
+        lines.add("duration: ~" + plugin.captions().estimateTicks(text) + " ticks (" + settings.captions().charsPerTick() + " chars/tick + hold " + settings.captions().holdBaseTicks() + "+" + settings.captions().holdTicksPerChar() + "/char, max " + settings.captions().holdMaxTicks() + ")");
+        lines.add("audience: 1 (this test goes to " + target.getName() + " only; a unit's reply goes to everyone in the unit's world within " + settings.proximity().talkRadius() + " blocks)");
+        lines.add("captions.enabled: " + settings.captions().enabled() + ", caption shader in the pack: " + (state != null && state.captionShader()) + (state != null ? " (" + state.shader() + ")" : ""));
+        lines.add("pack: delivery " + pack.delivery().name().toLowerCase(Locale.ROOT) + ", PackCombiner delivers: " + pack.combinerHandles() + ", " + target.getName() + "'s client status: "
+            + (pack.combinerHandles() ? "assumed loaded (PackCombiner)" : String.valueOf(pack.statusOf(target))) + ", counts as loaded: " + pack.packLoaded(target));
+        lines.add("boss bars on this player's screen now: " + bars + ", caption renderer: " + plugin.captions().describe(target));
+        lines.add(!ready ? "RESULT: captions are NOT being sent - see captions.enabled / the shader line above and /scp079 pack info."
+            : !pack.packLoaded(target) ? "RESULT: sent, but this client has not reported our pack as loaded - expect boxes at the top of the screen, no caption."
+            : "RESULT: sent. If nothing is drawn above the hotbar, a pack ABOVE ours carries a text shader without the SCP079 hooks - check /packcombiner report or the pack order.");
+        for (String line : lines) sender.sendMessage(Component.text(line, line.startsWith("RESULT: captions are NOT") || line.startsWith("RESULT: sent, but") ? NamedTextColor.RED : NamedTextColor.GRAY));
         return Command.SINGLE_SUCCESS;
     }
 

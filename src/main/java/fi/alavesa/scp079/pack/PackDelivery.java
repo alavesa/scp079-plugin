@@ -77,6 +77,18 @@ public final class PackDelivery implements Listener {
     /** The way the pack reaches players right now (never AUTO). */
     public Settings.Delivery delivery() { return effective; }
 
+    /** resourcepack.packcombiner.enabled: hand the pack to PackCombiner when it is installed (false = always deliver it ourselves). */
+    private boolean combinerEnabled() { return plugin.getConfig().getBoolean("resourcepack.packcombiner.enabled", true); }
+
+    /**
+     * PackCombiner delivers ONE merged pack that contains ours, so our own push is skipped. Evaluated at every send, not
+     * once at start-up: when PackCombiner fails to build (or is switched off) this turns false and we deliver ourselves.
+     */
+    public boolean combinerHandles() { return combinerEnabled() && PackCombinerHook.handlingDelivery(); }
+
+    /** PackCombiner is installed and will most likely deliver soon (before its first build, handlesDelivery is still false). */
+    private boolean combinerPresent() { return combinerEnabled() && PackCombinerHook.present(); }
+
     /**
      * (Re)starts hosting for the pack that was just built, and sends it to everybody online when its bytes
      * changed. Call after every build and settings reload.
@@ -103,14 +115,15 @@ public final class PackDelivery implements Listener {
                 effective = Settings.Delivery.HTTP;
             }
         }
+        // the pipeline: PackCombiner merges our zip into the one server pack (and picks the rebuilt zip up at once)
+        if (combinerPresent()) {
+            PackCombinerHook.register(plugin.getName(), zip.toPath(), plugin.getConfig().getInt("resourcepack.packcombiner.priority", 300));
+            PackCombinerHook.updated(plugin.getName(), true);
+        }
         if (effective == Settings.Delivery.HTTP) {
-            try {
-                http = new PackHttpServer(cfg.httpBind(), cfg.httpPort());
-                http.serve(Files.readAllBytes(zip.toPath()), sha1);
-            } catch (IOException e) {
-                log.log(Level.SEVERE, "Could not start the pack HTTP server on " + cfg.httpBind() + ":" + cfg.httpPort()
-                    + " (port in use? set resourcepack.http.port or resourcepack.delivery: url)", e);
-            }
+            // an extra port is only opened when PackCombiner is not there to deliver; send() opens it later if that changes
+            if (combinerPresent()) log.info("PackCombiner is installed: the extra pack HTTP port " + cfg.httpPort() + " stays closed unless PackCombiner stops delivering.");
+            else startHttp(zip, sha1);
         }
         if (effective == Settings.Delivery.URL) {
             if (cfg.url().isBlank()) log.warning("resourcepack.delivery is url but resourcepack.url is empty: the pack is not sent");
@@ -124,6 +137,18 @@ public final class PackDelivery implements Listener {
             servedSha1 = sha1;
             // at start-up nobody is online, and joins send the pack themselves
             if (!first) for (Player player : Bukkit.getOnlinePlayers()) send(player);
+        }
+    }
+
+    private void startHttp(File zip, String sha1) {
+        Settings.Pack cfg = cfg();
+        try {
+            http = new PackHttpServer(cfg.httpBind(), cfg.httpPort());
+            http.serve(Files.readAllBytes(zip.toPath()), sha1);
+        } catch (IOException e) {
+            http = null;
+            log.log(Level.SEVERE, "Could not start the pack HTTP server on " + cfg.httpBind() + ":" + cfg.httpPort()
+                + " (port in use? set resourcepack.http.port or resourcepack.delivery: url)", e);
         }
     }
 
@@ -147,11 +172,17 @@ public final class PackDelivery implements Listener {
 
     /** Did this player's client load our pack? With delivery none (merged into the server pack) everyone is assumed to have it. */
     public boolean packLoaded(Player player) {
+        // PackCombiner delivers (and, with required: true, enforces) the merged pack that contains ours
+        if (combinerHandles()) return true;
         if (effective == Settings.Delivery.NONE) return cfg().delivery() == Settings.Delivery.NONE;
         return status.get(player.getUniqueId()) == PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED;
     }
 
+    /** The last status this player's client reported for OUR pack, or null (never answered / PackCombiner delivers). */
+    public PlayerResourcePackStatusEvent.Status statusOf(Player player) { return status.get(player.getUniqueId()); }
+
     public int loadedCount() {
+        if (combinerHandles()) return Bukkit.getOnlinePlayers().size();
         int count = 0;
         for (Player player : Bukkit.getOnlinePlayers()) if (status.get(player.getUniqueId()) == PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED) count++;
         return count;
@@ -216,6 +247,8 @@ public final class PackDelivery implements Listener {
     /** @return false when no pack can be sent (delivery none, no pack, no URL) */
     public boolean send(Player player) {
         if (effective == Settings.Delivery.NONE || servedSha1.isEmpty() || !player.isOnline()) return false;
+        if (combinerHandles()) return false; // the merged pack the combiner sends contains ours
+        if (effective == Settings.Delivery.HTTP && http == null) startHttp(plugin.getDataFolder().toPath().resolve(PackService.ZIP_NAME).toFile(), servedSha1); // the combiner is not delivering after all
         URI uri = uri(player);
         if (uri == null) return false;
         sent.add(player.getUniqueId());
