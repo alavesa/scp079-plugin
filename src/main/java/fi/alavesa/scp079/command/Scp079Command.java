@@ -261,6 +261,11 @@ public final class Scp079Command {
         lines.add("font: " + fi.alavesa.scp079.caption.CaptionText.FONT.asString() + ", text: \"" + text + "\" (" + text.length() + " chars)");
         lines.add("duration: ~" + plugin.captions().estimateTicks(text) + " ticks (" + settings.captions().charsPerTick() + " chars/tick + hold " + settings.captions().holdBaseTicks() + "+" + settings.captions().holdTicksPerChar() + "/char, max " + settings.captions().holdMaxTicks() + ")");
         lines.add("audience: 1 (this test goes to " + target.getName() + " only; a unit's reply goes to everyone in the unit's world within " + settings.proximity().talkRadius() + " blocks)");
+        // The caption is a boss bar moved by the pack's shader: it does not depend on the held item. These lines make that visible.
+        var hand = target.getInventory().getItemInMainHand();
+        lines.add("main hand: " + (hand.getType().isAir() ? "EMPTY" : hand.getType().getKey().asString() + " x" + hand.getAmount()) + " (the caption does not look at it), game mode: " + target.getGameMode()
+            + (target.getSpectatorTarget() != null ? ", spectating " + target.getSpectatorTarget().getType() : ""));
+        lines.add("other loaded plugins that use the same screen channels: " + otherHudPlugins());
         lines.add("captions.enabled: " + settings.captions().enabled() + ", caption shader in the pack: " + (state != null && state.captionShader()) + (state != null ? " (" + state.shader() + ")" : ""));
         lines.add("pack: delivery " + pack.delivery().name().toLowerCase(Locale.ROOT) + ", PackCombiner delivers: " + pack.combinerHandles() + ", " + target.getName() + "'s client status: "
             + (pack.combinerHandles() ? "assumed loaded (PackCombiner)" : String.valueOf(pack.statusOf(target))) + ", counts as loaded: " + pack.packLoaded(target));
@@ -270,6 +275,27 @@ public final class Scp079Command {
             : "RESULT: sent. If nothing is drawn above the hotbar, a pack ABOVE ours carries a text shader without the SCP079 hooks - check /packcombiner report or the pack order.");
         for (String line : lines) sender.sendMessage(Component.text(line, line.startsWith("RESULT: captions are NOT") || line.startsWith("RESULT: sent, but") ? NamedTextColor.RED : NamedTextColor.GRAY));
         return Command.SINGLE_SUCCESS;
+    }
+
+    /** Plugins of this server that put boss bars / action bars / titles on the screen (from their code; for /scp079 testcaption). */
+    private static final java.util.Map<String, String> HUD_PLUGINS = java.util.Map.ofEntries(
+        java.util.Map.entry("Firearms", "action bar (ammo/reload hints), title (muzzle flash)"),
+        java.util.Map.entry("SuperbVehicles", "action bar, boss bar (vehicle HUD)"),
+        java.util.Map.entry("CCTV", "title (camera HUD)"),
+        java.util.Map.entry("Radio", "boss bar (radio popup, only with a radio)"),
+        java.util.Map.entry("Intercom", "boss bar + action bar (PA banner)"),
+        java.util.Map.entry("Vitals", "boss bars (stamina, injuries)"),
+        java.util.Map.entry("Phone", "action bar (camera)"),
+        java.util.Map.entry("IdCards", "HUD card"),
+        java.util.Map.entry("Labra", "action bar hub"),
+        java.util.Map.entry("Facility", "title / action bar"));
+
+    /** "Radio (boss bar ...), Vitals (...)" for every such plugin that is enabled, or "none". */
+    private String otherHudPlugins() {
+        List<String> found = new ArrayList<>();
+        for (var entry : HUD_PLUGINS.entrySet()) if (Bukkit.getPluginManager().isPluginEnabled(entry.getKey())) found.add(entry.getKey() + " (" + entry.getValue() + ")");
+        java.util.Collections.sort(found);
+        return found.isEmpty() ? "none" : String.join("; ", found);
     }
 
     // ------------------------------------------------------------------ units
